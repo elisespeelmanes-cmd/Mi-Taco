@@ -160,6 +160,7 @@ input[type=date]{font:inherit;font-size:16px;min-height:44px;padding:0 10px;bord
       <p class="note">Offline luisteren: download alle uitspraak in één keer (ongeveer 10 MB, het liefst via wifi).</p>
       <button class="btn" id="dl" style="margin-top:10px">Alle uitspraak downloaden</button>
       <p class="note" id="dls"></p>
+      <button class="btn alt" id="tst" style="margin-top:10px">Test het geluid</button>
     </div>
   </section>
 
@@ -315,14 +316,22 @@ const dueT=()=>{const p=Date.parse(S.due);return isNaN(p)?Date.UTC(2027,3,30):p}
 const full=k=>{const a=S.done[k];return !!(a&&a.every(Boolean))};
 function stats(){let tot=0;for(const k in S.done)if(full(k))tot++;let s=0,t=TODAY;if(!full(key(t)))t-=DAY;while(full(key(t))){s++;t-=DAY}$("tot").textContent=tot;$("stk").textContent=s;return[tot,s]}
 function toast(m){const t=$("toast");t.textContent=m;t.hidden=false;clearTimeout(toast.h);toast.h=setTimeout(()=>t.hidden=true,2600)}
-/* audio: Web Audio, per week één bestand */
-let ctx=null,src=null;const BUF={},LOAD={};
-function actx(){if(!ctx){const C=window.AudioContext||window.webkitAudioContext;if(!C)return null;try{if(navigator.audioSession)navigator.audioSession.type="playback"}catch(e){}ctx=new C()}if(ctx.state!=="running")ctx.resume().catch(()=>{});return ctx}
-function loadWeek(k){if(BUF[k])return Promise.resolve(BUF[k]);if(LOAD[k])return LOAD[k];const c=actx();
-  LOAD[k]=fetch("audio/w"+pad(k+1)+".mp4").then(r=>{if(!r.ok)throw new Error("net");return r.arrayBuffer()}).then(ab=>new Promise((res,rej)=>c.decodeAudioData(ab,res,rej))).then(b=>BUF[k]=b).catch(e=>{delete LOAD[k];throw e});return LOAD[k]}
-function play(k,i,btn){const c=actx(),o=OFF[k]&&OFF[k][i];if(!c||!o)return;if(btn)btn.classList.add("busy");
-  loadWeek(k).then(b=>{if(src)try{src.stop()}catch(e){}src=c.createBufferSource();src.buffer=b;src.connect(c.destination);src.start(0,o[0],Math.max(.1,o[1]-o[0]))}).catch(()=>toast("Geluid laden lukt niet. Heb je internet?")).finally(()=>btn&&btn.classList.remove("busy"))}
-document.addEventListener("touchend",()=>actx(),{once:true,passive:true});document.addEventListener("click",()=>actx(),{once:true});
+/* audio: gewoon <audio>-element per week (werkt ook als de iPhone op stil staat) */
+try{if(navigator.audioSession)navigator.audioSession.type="playback"}catch(e){}
+const AC={};let curA=null,raf=0,stopT=0;
+const aurl=k=>"audio/w"+pad(k+1)+".mp4";
+function el(k){if(!AC[k]){const a=new Audio();a.preload="auto";a.setAttribute("playsinline","");a.src=aurl(k);AC[k]=a}return AC[k]}
+function loadWeek(k){el(k);return Promise.resolve()}
+function play(k,i,btn){const o=OFF[k]&&OFF[k][i];if(!o)return;const a=el(k);
+  if(curA&&curA!==a)curA.pause();curA=a;cancelAnimationFrame(raf);clearTimeout(stopT);
+  const end=()=>{a.pause();btn&&btn.classList.remove("busy")};
+  const watch=()=>{if(a.currentTime>=o[1]||a.paused)end();else raf=requestAnimationFrame(watch)};
+  const go=()=>{try{a.currentTime=o[0]}catch(e){}a.muted=false;stopT=setTimeout(end,(o[1]-o[0])*1000+1200);raf=requestAnimationFrame(watch)};
+  if(btn)btn.classList.add("busy");
+  const fail=()=>{end();toast("Geluid lukt niet. Staat je volume aan en heb je internet?")};
+  if(a.readyState>=1){try{a.currentTime=o[0]}catch(e){}const p=a.play();go();if(p)p.catch(fail)}
+  else{a.muted=true;const p=a.play();if(p)p.catch(fail);a.addEventListener("loadedmetadata",()=>{go();if(a.paused)a.play().catch(fail)},{once:true});a.addEventListener("error",fail,{once:true})}
+}
 /* het blaadje */
 let timer=null;
 function sheetHTML(){
@@ -385,6 +394,7 @@ function plan(){const cw=Math.floor(clampI(idx(TODAY))/7);
 $("due").onchange=e=>{if(e.target.value){S.due=e.target.value;save();render()}};
 $("dl").onclick=async()=>{const b=$("dl");b.disabled=true;let ok=0;for(let k=0;k<W.length;k++){$("dls").textContent=`Bezig: week ${k+1} van ${W.length}…`;try{const r=await fetch("audio/w"+pad(k+1)+".mp4");if(r.ok){await r.arrayBuffer();ok++}}catch(e){}}
   $("dls").textContent=ok===W.length?"Klaar! Alle uitspraak werkt nu ook zonder internet.":`${ok} van ${W.length} weken gedownload. Probeer het later nog eens.`;b.disabled=false};
+$("tst").onclick=e=>play(0,0,e.currentTarget);
 /* tabs */
 const V=["hoy","repasar","plan","tips"];
 function route(){const h=location.hash.slice(1),v=V.includes(h)?h:"hoy";V.forEach(x=>$("v-"+x).hidden=x!==v);document.querySelectorAll(".tabs a").forEach(a=>a.setAttribute("aria-current",a.getAttribute("href")==="#"+v?"page":"false"));if(v==="repasar")build();if(v==="hoy"){render()}window.scrollTo(0,0)}
